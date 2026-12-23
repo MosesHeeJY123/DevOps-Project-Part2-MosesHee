@@ -1,8 +1,9 @@
-
 const fs = require("fs").promises;
 const path = require("path");
 
-const POSTS_FILE = path.join(__dirname, "posts.json");
+// Use test storage when provided, otherwise use the normal blog data
+const POSTS_FILE = process.env.CAMPUSBLOG_POSTS_FILE ||
+  path.join(__dirname, "posts.json");
 
 async function viewPosts(req, res) {
   try {
