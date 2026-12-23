@@ -151,3 +151,17 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# Playwright
+/test-results/
+/playwright-report/
+/blob-report/
+/playwright/.cache/
+/playwright/.auth/
+
+# Playwright generated files and test data
+e2e/.test-data/
+test-results/
+playwright-report/
+playwright/.cache/
+blob-report/
