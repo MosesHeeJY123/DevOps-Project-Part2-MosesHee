@@ -335,3 +335,266 @@ test.describe("Frontend Input Validation", () => {
         );
     });
 });
+
+
+// Test how the frontend handles errors and repeated submissions
+
+test.describe("Frontend Error Handling and Recovery", () => {
+
+    // Open the form and enter valid post details
+    async function fillValidPost(page) {
+
+        await page.locator("#create-post-btn").click();
+
+        await page.locator("#post-title").fill(validPost.title);
+        await page.locator("#post-author").fill(validPost.author);
+        await page.locator("#post-content").fill(validPost.content);
+    }
+
+    // Check that users cannot publish an identical blog post
+
+    test("should reject a duplicate blog post", async ({ page }) => {
+
+        // Create an existing post through the API
+        const firstResponse = await page.request.post("/posts", {
+            data: validPost
+        });
+
+        expect(firstResponse.status()).toBe(201);
+
+        const originalPost = (await firstResponse.json()).post;
+
+        // Try to create the same post through the frontend
+        await fillValidPost(page);
+
+        const responsePromise = page.waitForResponse(
+            response => response.url().endsWith("/posts") &&
+                response.request().method() === "POST"
+        );
+
+        await page.locator("#submit-post-btn").click();
+
+        const response = await responsePromise;
+
+        expect(response.status()).toBe(409);
+
+        await expect(
+            page.locator("#create-post-message")
+        ).toHaveText(
+            "A blog post with the same title, author and content already exists."
+        );
+
+        await expect(
+            page.locator("#create-post-message")
+        ).toHaveClass("error");
+
+        await expect(
+            page.locator("#create-post-view")
+        ).toBeVisible();
+
+        await expect(
+            page.locator("#submit-post-btn")
+        ).toBeEnabled();
+
+        // Make sure the duplicate post was not saved
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toHaveLength(1);
+        expect(savedPosts[0]).toEqual(originalPost);
+    });
+
+    // Check that the frontend displays an error when the backend fails
+
+    test("should display an error when the backend fails", async ({ page }) => {
+
+        await fillValidPost(page);
+
+        // Write invalid JSON into the test file to cause a backend error
+        const corruptedData = "{ invalid JSON";
+
+        fs.writeFileSync(
+            testPostsFile,
+            corruptedData,
+            "utf8"
+        );
+
+        const responsePromise = page.waitForResponse(
+            response => response.url().endsWith("/posts") &&
+                response.request().method() === "POST"
+        );
+
+        await page.locator("#submit-post-btn").click();
+
+        const response = await responsePromise;
+
+        expect(response.status()).toBe(500);
+
+        await expect(
+            page.locator("#create-post-message")
+        ).toHaveText("Unable to create blog post.");
+
+        await expect(
+            page.locator("#create-post-message")
+        ).toHaveClass("error");
+
+        await expect(
+            page.locator("#create-post-view")
+        ).toBeVisible();
+
+        // Make sure the user can try submitting again
+        await expect(
+            page.locator("#submit-post-btn")
+        ).toBeEnabled();
+
+        await expect(
+            page.locator("#submit-post-btn")
+        ).toHaveText("Publish Post");
+
+        // Check that the user's input is not lost
+        await expect(
+            page.locator("#post-title")
+        ).toHaveValue(validPost.title);
+
+        await expect(
+            page.locator("#post-author")
+        ).toHaveValue(validPost.author);
+
+        await expect(
+            page.locator("#post-content")
+        ).toHaveValue(validPost.content);
+
+        // Make sure the failed request did not overwrite the file
+        expect(
+            fs.readFileSync(testPostsFile, "utf8")
+        ).toBe(corruptedData);
+    });
+
+    // Check that users can retry after a network failure
+
+    test("should recover from a network failure", async ({ page }) => {
+
+        await fillValidPost(page);
+
+        // Block the POST request to simulate a network failure
+        await page.route("**/posts", async (route) => {
+
+            if (route.request().method() === "POST") {
+                await route.abort("failed");
+            } else {
+                await route.continue();
+            }
+        });
+
+        await page.locator("#submit-post-btn").click();
+
+        const errorMessage = page.locator("#create-post-message");
+
+        // Network error messages may differ between browsers
+        await expect(errorMessage).toHaveClass("error");
+        await expect(errorMessage).toHaveText(/\S/);
+
+        await expect(
+            page.locator("#create-post-view")
+        ).toBeVisible();
+
+        await expect(
+            page.locator("#submit-post-btn")
+        ).toBeEnabled();
+
+        await expect(
+            page.locator("#submit-post-btn")
+        ).toHaveText("Publish Post");
+
+        // Make sure the failed request did not save anything
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toHaveLength(0);
+
+        // Restore the connection and submit the post again
+        await page.unroute("**/posts");
+
+        await page.locator("#submit-post-btn").click();
+
+        await expect(
+            page.locator("#home-view")
+        ).toBeVisible();
+
+        // Check that the post was saved after retrying
+        const recoveredPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(recoveredPosts).toHaveLength(1);
+        expect(recoveredPosts[0].title).toBe(validPost.title);
+        expect(recoveredPosts[0].author).toBe(validPost.author);
+        expect(recoveredPosts[0].content).toBe(validPost.content);
+    });
+
+    // Check that users cannot submit multiple times while publishing
+
+    test("should prevent repeated submissions while publishing", async ({ page }) => {
+
+        await fillValidPost(page);
+
+        let requestCount = 0;
+        let releaseRequest;
+
+        // Hold the request so the loading state can be checked
+        const pendingRequest = new Promise(resolve => {
+            releaseRequest = resolve;
+        });
+
+        await page.route("**/posts", async (route) => {
+
+            if (route.request().method() === "POST") {
+
+                requestCount++;
+
+                await pendingRequest;
+            }
+
+            await route.continue();
+        });
+
+        const submitButton = page.locator("#submit-post-btn");
+
+        try {
+
+            await submitButton.click();
+
+            // Check that the button is disabled while publishing
+            await expect(submitButton).toBeDisabled();
+            await expect(submitButton).toHaveText("Publishing...");
+
+            // Try clicking the disabled button again
+            await submitButton.evaluate(button => button.click());
+
+        } finally {
+
+            // Allow the request to finish
+            releaseRequest();
+        }
+
+        await expect(
+            page.locator("#home-view")
+        ).toBeVisible();
+
+        // Check that the button returns to its normal state
+        await expect(submitButton).toBeEnabled();
+        await expect(submitButton).toHaveText("Publish Post");
+
+        // Make sure only one POST request was sent
+        expect(requestCount).toBe(1);
+
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toHaveLength(1);
+        expect(savedPosts[0].title).toBe(validPost.title);
+    });
+});
