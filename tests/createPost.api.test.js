@@ -377,7 +377,224 @@ describe("API Input Validation", () => {
             .send('{"title":');
 
         expect(response.status).toBe(400);
-
         expectStorageUnchanged();
+    });
+});
+
+
+// Test duplicate post submissions through the API
+
+describe("API Duplicate Post Validation", () => {
+
+    // Check that submitting the same post twice does not create a duplicate
+
+    it("POST /posts should reject a duplicate blog post", async () => {
+
+        // Create the first blog post
+        const firstResponse = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(firstResponse.status).toBe(201);
+
+        // Submit the same blog post again
+        const duplicateResponse = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(duplicateResponse.status).toBe(409);
+
+        expect(duplicateResponse.body.message).toBe(
+            "A blog post with the same title, author and content already exists."
+        );
+
+        // Make sure only the original post remains in the JSON file
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toHaveLength(1);
+        expect(savedPosts[0]).toEqual(firstResponse.body.post);
+    });
+});
+
+
+// Test how the API handles storage errors and recovery
+
+describe("API Error Handling and Recovery", () => {
+
+    let consoleErrorSpy;
+
+    // Prevent expected error messages from cluttering the test results
+    beforeEach(() => {
+        consoleErrorSpy = jest.spyOn(console, "error")
+            .mockImplementation(() => {});
+    });
+
+    // Restore mocked functions after each test
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    // Check that corrupted JSON does not cause existing data to be overwritten
+
+    it("POST /posts should handle malformed JSON in the storage file", async () => {
+
+        const corruptedData = "{ invalid JSON";
+
+        fs.writeFileSync(
+            testPostsFile,
+            corruptedData,
+            "utf8"
+        );
+
+        const response = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(response.status).toBe(500);
+
+        expect(response.body.message).toBe(
+            "Unable to create blog post."
+        );
+
+        // Check that the corrupted file has not been overwritten
+        expect(
+            fs.readFileSync(testPostsFile, "utf8")
+        ).toBe(corruptedData);
+
+        expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+
+    // Check that stored blog posts must be structured as an array
+
+    it("POST /posts should reject a non-array JSON structure", async () => {
+
+        const invalidData = {
+            title: "Incorrect storage structure"
+        };
+
+        fs.writeFileSync(
+            testPostsFile,
+            JSON.stringify(invalidData),
+            "utf8"
+        );
+
+        const response = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(response.status).toBe(500);
+
+        expect(response.body.message).toBe(
+            "Unable to create blog post."
+        );
+
+        const savedData = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedData).toEqual(invalidData);
+        expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+
+    // Replace the test file with a directory to trigger a reading error
+
+    it("POST /posts should handle a file reading failure", async () => {
+
+        fs.rmSync(testPostsFile);
+        fs.mkdirSync(testPostsFile);
+
+        const response = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(response.status).toBe(500);
+
+        expect(response.body.message).toBe(
+            "Unable to create blog post."
+        );
+
+        // Check that the directory was not overwritten
+        expect(
+            fs.statSync(testPostsFile).isDirectory()
+        ).toBe(true);
+
+        expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+
+    // Simulate a writing failure while protecting existing blog data
+
+    it("POST /posts should handle a file writing failure", async () => {
+
+        const existingPost = {
+            postId: "P001",
+            title: "Study Tips",
+            author: "Alex",
+            content: "My study techniques.",
+            createdAt: "2026-12-20T00:00:00.000Z",
+            updatedAt: null
+        };
+
+        fs.writeFileSync(
+            testPostsFile,
+            JSON.stringify([existingPost]),
+            "utf8"
+        );
+
+        // Simulate an unexpected error when saving the post
+        const writeFileSpy = jest.spyOn(fs.promises, "writeFile")
+            .mockRejectedValueOnce(
+                new Error("Simulated file writing failure")
+            );
+
+        const response = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(response.status).toBe(500);
+
+        expect(response.body.message).toBe(
+            "Unable to create blog post."
+        );
+
+        expect(writeFileSpy).toHaveBeenCalled();
+
+        // Make sure the original blog post remains unchanged
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toEqual([existingPost]);
+        expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+
+    // Check that the application can recreate a missing storage file
+
+    it("POST /posts should recover when the storage file is missing", async () => {
+
+        fs.rmSync(testPostsFile);
+
+        expect(fs.existsSync(testPostsFile)).toBe(false);
+
+        const response = await request(app)
+            .post("/posts")
+            .send(validPost);
+
+        expect(response.status).toBe(201);
+
+        expect(response.body.message).toBe(
+            "Blog post created successfully."
+        );
+
+        // Check that the missing file has been recreated
+        expect(fs.existsSync(testPostsFile)).toBe(true);
+
+        const savedPosts = JSON.parse(
+            fs.readFileSync(testPostsFile, "utf8")
+        );
+
+        expect(savedPosts).toHaveLength(1);
+        expect(savedPosts[0]).toEqual(response.body.post);
     });
 });
