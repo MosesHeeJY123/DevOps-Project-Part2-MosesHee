@@ -164,3 +164,146 @@ describe("Successful Blog Post Creation", () => {
         expect(post.updatedAt).toBeNull();
     });
 });
+
+
+// Test duplicate-post validation using an existing blog post
+
+describe("Duplicate Post Validation", () => {
+
+    let res;
+
+    const existingPost = {
+        postId: "P001",
+        ...validPost,
+        createdAt: "2026-12-20T00:00:00.000Z",
+        updatedAt: null
+    };
+
+    // Reset mocks and simulate an existing post before each test
+    beforeEach(() => {
+        jest.resetAllMocks();
+
+        fs.readFile.mockResolvedValue(
+            JSON.stringify([existingPost])
+        );
+
+        fs.writeFile.mockResolvedValue();
+
+        res = {
+            status: jest.fn().mockReturnThis(),
+            json: jest.fn()
+        };
+    });
+
+    // Prevent another post from being saved with identical details
+
+    it("should reject an identical blog post", async () => {
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message:
+                "A blog post with the same title, author and content already exists."
+        });
+
+        // No data should be written when the post is a duplicate
+        expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    // Extra spaces should not bypass duplicate validation
+
+    it("should reject a duplicate post containing surrounding whitespace", async () => {
+        const req = {
+            body: {
+                title: "  Learning JavaScript  ",
+                author: "  Moses  ",
+                content: "  My experience learning JavaScript.  "
+            }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    // Check the current case-sensitive duplicate comparison
+
+    it("should accept a post when the title differs only by case", async () => {
+        const req = {
+            body: {
+                ...validPost,
+                title: validPost.title.toLowerCase()
+            }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(201);
+
+        const savedPosts = JSON.parse(
+            fs.writeFile.mock.calls[0][1]
+        );
+
+        expect(savedPosts).toHaveLength(2);
+        expect(savedPosts[0]).toEqual(existingPost);
+
+        expect(savedPosts[1].title).toBe(
+            validPost.title.toLowerCase()
+        );
+    });
+
+    // Different students should be able to submit similar posts
+
+    it("should accept a post with a different author", async () => {
+        const req = {
+            body: {
+                ...validPost,
+                author: "Jade"
+            }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(201);
+
+        const savedPosts = JSON.parse(
+            fs.writeFile.mock.calls[0][1]
+        );
+
+        expect(savedPosts).toHaveLength(2);
+        expect(savedPosts[0]).toEqual(existingPost);
+        expect(savedPosts[1].author).toBe("Jade");
+    });
+
+    // A post should not be considered a duplicate if its content differs
+
+    it("should accept a post with different content", async () => {
+        const req = {
+            body: {
+                ...validPost,
+                content: "More JavaScript learning experiences."
+            }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(201);
+
+        const savedPosts = JSON.parse(
+            fs.writeFile.mock.calls[0][1]
+        );
+
+        expect(savedPosts).toHaveLength(2);
+        expect(savedPosts[0]).toEqual(existingPost);
+
+        expect(savedPosts[1].content).toBe(
+            "More JavaScript learning experiences."
+        );
+    });
+});
