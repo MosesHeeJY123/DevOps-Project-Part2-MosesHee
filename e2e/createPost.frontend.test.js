@@ -1,6 +1,7 @@
 const { test, expect } = require("@playwright/test");
 const fs = require("fs");
 const path = require("path");
+const { startCoverage, stopCoverage } = require("./playwright-coverage");
 
 // Use separate test data instead of live blog posts
 const testDirectory = path.join(__dirname, ".test-data");
@@ -13,7 +14,7 @@ const validPost = {
 };
 
 // Create fresh test data before each test
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page, browserName }) => {
 
     fs.mkdirSync(testDirectory, {
         recursive: true
@@ -25,8 +26,17 @@ test.beforeEach(async ({ page }) => {
         "utf8"
     );
 
+    // Start coverage collection before loading JavaScript
+    await startCoverage(page, browserName);
+
     // Open the CampusBlog homepage
     await page.goto("/");
+});
+
+// Save JavaScript coverage after each test
+test.afterEach(async ({ page, browserName }, testInfo) => {
+
+    await stopCoverage(page, browserName, testInfo);
 });
 
 // Remove the test JSON file after testing
