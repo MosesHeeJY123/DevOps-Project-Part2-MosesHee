@@ -1,4 +1,3 @@
-
 const express = require("express");
 const path = require("path");
 
@@ -27,7 +26,12 @@ app.post("/posts/:id/comments", addComment);
 app.get("/posts/:id/comments", getComments);
 app.delete("/posts/:id/comments/:commentId", deleteComment);
 
-// Start server
-app.listen(PORT, () => {
-  console.log(`CampusBlog running at http://localhost:${PORT}`);
-});
+// Only start the server when index.js is run directly
+if (require.main === module) {
+    app.listen(PORT, () => {
+        console.log(`CampusBlog running at http://localhost:${PORT}`);
+    });
+}
+
+// Export the Express application for API testing
+module.exports = app;
