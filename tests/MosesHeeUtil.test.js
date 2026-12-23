@@ -307,3 +307,174 @@ describe("Duplicate Post Validation", () => {
         );
     });
 });
+
+
+// Test how the backend handles invalid data and storage errors
+
+describe("Error Handling and Recovery", () => {
+
+    let res;
+    let consoleErrorMock;
+
+    beforeEach(() => {
+        jest.resetAllMocks();
+
+        fs.readFile.mockResolvedValue(JSON.stringify([]));
+        fs.writeFile.mockResolvedValue();
+
+        res = {
+            status: jest.fn().mockReturnThis(),
+            json: jest.fn()
+        };
+
+        // Hide expected error logs to keep test output readable
+        consoleErrorMock = jest.spyOn(console, "error")
+            .mockImplementation(() => {});
+    });
+
+    // Restore normal console logging after each test
+    afterEach(() => {
+        consoleErrorMock.mockRestore();
+    });
+
+    // Invalid inputs should be rejected before accessing storage
+
+    it("should reject invalid post data before reading or writing files", async () => {
+        const req = {
+            body: {
+                ...validPost,
+                title: ""
+            }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(400);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message:
+                "title is required and must be a non-empty string"
+        });
+
+        expect(fs.readFile).not.toHaveBeenCalled();
+        expect(fs.writeFile).not.toHaveBeenCalled();
+    });
+
+    // Simulate a missing posts.json file during first-time setup
+
+    it("should create a post when the storage file does not exist", async () => {
+        const error = new Error("File not found");
+        error.code = "ENOENT";
+
+        fs.readFile.mockRejectedValue(error);
+
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(201);
+        expect(fs.writeFile).toHaveBeenCalledTimes(1);
+
+        const savedPosts = JSON.parse(
+            fs.writeFile.mock.calls[0][1]
+        );
+
+        expect(savedPosts).toHaveLength(1);
+        expect(savedPosts[0].title).toBe(validPost.title);
+        expect(savedPosts[0].author).toBe(validPost.author);
+        expect(savedPosts[0].content).toBe(validPost.content);
+    });
+
+    // Check how the backend handles corrupted JSON data
+
+    it("should return 500 when stored JSON is malformed", async () => {
+        fs.readFile.mockResolvedValue("Invalid JSON data");
+
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message: "Unable to create blog post."
+        });
+
+        expect(fs.writeFile).not.toHaveBeenCalled();
+        expect(consoleErrorMock).toHaveBeenCalled();
+    });
+
+    // Valid JSON must still contain the expected array structure
+
+    it("should return 500 when stored data is not an array", async () => {
+        fs.readFile.mockResolvedValue(
+            JSON.stringify({ title: "Invalid data structure" })
+        );
+
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message: "Unable to create blog post."
+        });
+
+        expect(fs.writeFile).not.toHaveBeenCalled();
+        expect(consoleErrorMock).toHaveBeenCalled();
+    });
+
+    // Simulate a file reading error such as missing permissions
+
+    it("should return 500 when reading the storage file fails", async () => {
+        const error = new Error("Permission denied");
+        error.code = "EACCES";
+
+        fs.readFile.mockRejectedValue(error);
+
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message: "Unable to create blog post."
+        });
+
+        expect(fs.writeFile).not.toHaveBeenCalled();
+        expect(consoleErrorMock).toHaveBeenCalled();
+    });
+
+    // Simulate a failure while writing the new post to storage
+
+    it("should return 500 when writing the storage file fails", async () => {
+        fs.writeFile.mockRejectedValue(
+            new Error("Unable to write file")
+        );
+
+        const req = {
+            body: { ...validPost }
+        };
+
+        await createPost(req, res);
+
+        expect(res.status).toHaveBeenCalledWith(500);
+
+        expect(res.json).toHaveBeenCalledWith({
+            message: "Unable to create blog post."
+        });
+
+        expect(fs.writeFile).toHaveBeenCalledTimes(1);
+        expect(consoleErrorMock).toHaveBeenCalled();
+    });
+});
