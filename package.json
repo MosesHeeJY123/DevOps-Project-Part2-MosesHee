@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "jest --verbose",
+    "test:coverage": "jest --verbose --coverage",
     "test:e2e": "playwright test",
     "test:e2e:report": "playwright show-report",
     "prepare": "husky"
