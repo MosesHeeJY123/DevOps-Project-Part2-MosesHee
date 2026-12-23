@@ -3,7 +3,10 @@ const fs = require("fs").promises;
 const path = require("path");
 const Post = require("../models/Post");
 
-const POSTS_FILE = path.join(__dirname, "posts.json");
+// Allow API tests to use a separate data file
+const POSTS_FILE =
+    process.env.CAMPUSBLOG_POSTS_FILE ||
+    path.join(__dirname, "posts.json");
 
 async function createPost(req, res) {
   try {
