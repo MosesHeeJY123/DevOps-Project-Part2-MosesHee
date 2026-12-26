@@ -98,6 +98,53 @@ async function convertCoverage() {
         reports.create(type).execute(context);
     });
 
+    // Get the overall coverage results
+    const summary = coverageMap.getCoverageSummary().data;
+
+    // Set the minimum required percentage for each coverage metric
+    const thresholds = {
+        lines: 90,
+        statements: 90,
+        functions: 90,
+        branches: 90
+    };
+
+    // Store any metrics that do not meet the minimum requirement
+    const belowThreshold = [];
+
+    console.log("\nChecking frontend coverage thresholds (90%)...");
+
+    // Compare each coverage result against its threshold
+    for (const [metric, threshold] of Object.entries(thresholds)) {
+
+        const covered = summary[metric].pct;
+
+        // Record the metric if its coverage is too low
+        if (covered < threshold) {
+            belowThreshold.push(
+                `${metric}: ${covered}% (below ${threshold}%)`
+            );
+        }
+    }
+
+    // Fail the coverage check if any metric is below its threshold
+    if (belowThreshold.length > 0) {
+
+        console.error("\nX Coverage threshold NOT met:");
+
+        belowThreshold.forEach(message => {
+            console.error(` - ${message}`);
+        });
+
+        // Return an unsuccessful exit code
+        process.exitCode = 1;
+
+    } else {
+
+        // All four coverage metrics meet the minimum requirement
+        console.log("\nAll coverage thresholds met.");
+    }
+
     console.log(
         `Coverage report generated in ${istanbulCoverageDir}`
     );
