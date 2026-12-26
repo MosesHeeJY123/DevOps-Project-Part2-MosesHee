@@ -28,7 +28,16 @@ module.exports = defineConfig({
 
     use: {
         baseURL: "http://localhost:5050",
-        headless: true
+        headless: true,
+
+        // Capture a screenshot when a test fails
+        screenshot: "only-on-failure",
+
+        // Keep the video recording if a test fails
+        video: "retain-on-failure",
+
+        // Keep the trace to help investigate failed tests
+        trace: "retain-on-failure"
     },
 
     // Test CampusBlog across different browsers
